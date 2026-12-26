@@ -302,6 +302,41 @@ std::vector<DWORD> GetCurrentSessionExplorers() {
     return pids;
 }
 
+std::vector<DWORD> GetShellExplorerPids() {
+    std::vector<DWORD> pids;
+    auto addPid = [&](HWND hwnd) {
+        if (!hwnd) return;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid != 0 &&
+            std::find(pids.begin(), pids.end(), pid) == pids.end()) {
+            pids.push_back(pid);
+        }
+    };
+
+    addPid(FindWindowW(L"Shell_TrayWnd", nullptr));
+    HWND secondary = nullptr;
+    while ((secondary = FindWindowExW(nullptr, secondary,
+                                      L"Shell_SecondaryTrayWnd", nullptr)) !=
+           nullptr) {
+        addPid(secondary);
+    }
+
+    if (pids.empty()) {
+        return pids;
+    }
+
+    std::vector<DWORD> sessionExplorers = GetCurrentSessionExplorers();
+    std::vector<DWORD> filtered;
+    for (DWORD pid : pids) {
+        if (std::find(sessionExplorers.begin(), sessionExplorers.end(), pid) !=
+            sessionExplorers.end()) {
+            filtered.push_back(pid);
+        }
+    }
+    return filtered;
+}
+
 bool IsHookLoadedInProcess(DWORD pid, const std::wstring& hookPath) {
     HANDLE proc =
         OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
@@ -937,7 +972,7 @@ void OpenPrayerSettingsDialog(AppState& app) {
 void ExplorerWatchdogThread(AppState* app) {
     while (!app->stopRequested.load()) {
         if (app->widgetsEnabled.load()) {
-            for (DWORD pid : GetCurrentSessionExplorers()) {
+            for (DWORD pid : GetShellExplorerPids()) {
                 if (!IsHookLoadedInProcess(pid, app->hookRuntimePath)) {
                     InjectHookIntoProcess(pid, app->hookRuntimePath);
                 } else {
@@ -1168,7 +1203,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         DetachFromAllExplorers();
                         RefreshExplorerShell();
                     } else {
-                        for (DWORD pid : GetCurrentSessionExplorers()) {
+                        for (DWORD pid : GetShellExplorerPids()) {
                             if (!IsHookLoadedInProcess(
                                     pid, g_app->hookRuntimePath)) {
                                 InjectHookIntoProcess(pid,

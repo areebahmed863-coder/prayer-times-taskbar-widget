@@ -195,6 +195,18 @@ void Wh_Log(PCWSTR format, ...) {
                  time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute,
                  time.wSecond, time.wMilliseconds, message);
 
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attrs)) {
+        ULONGLONG size =
+            (static_cast<ULONGLONG>(attrs.nFileSizeHigh) << 32) |
+            static_cast<ULONGLONG>(attrs.nFileSizeLow);
+        if (size > 2ULL * 1024ULL * 1024ULL) {
+            std::wstring oldPath = path + L".old";
+            MoveFileExW(path.c_str(), oldPath.c_str(),
+                        MOVEFILE_REPLACE_EXISTING);
+        }
+    }
+
     FILE* file = nullptr;
     if (_wfopen_s(&file, path.c_str(), L"a, ccs=UTF-8") == 0 && file) {
         fputws(line, file);
@@ -9280,9 +9292,38 @@ bool TryInsertNextToSystemTray(InstanceHandle handle,
         return false;
     }
 
+    wux::FrameworkElement anchorElement = element;
     auto parent = element.Parent().try_as<wuxc::Grid>();
     if (!parent) {
-        Wh_Log(L"SystemTray.SystemTrayFrame parent is not a Grid");
+        wux::DependencyObject cursor = element;
+        for (int depth = 0; depth < 6 && cursor; ++depth) {
+            auto visualParent = wuxm::VisualTreeHelper::GetParent(cursor);
+            if (!visualParent) {
+                break;
+            }
+            if (auto grid = visualParent.try_as<wuxc::Grid>()) {
+                parent = grid;
+                if (auto fe = cursor.try_as<wux::FrameworkElement>()) {
+                    anchorElement = fe;
+                }
+                Wh_Log(L"Found SystemTray.SystemTrayFrame Grid ancestor at visual depth %d",
+                       depth + 1);
+                break;
+            }
+            cursor = visualParent;
+        }
+    }
+    if (!parent) {
+        std::wstring logicalName = L"<null>";
+        if (auto lp = element.Parent()) {
+            logicalName = winrt::get_class_name(lp).c_str();
+        }
+        std::wstring visualName = L"<null>";
+        if (auto vp = wuxm::VisualTreeHelper::GetParent(element)) {
+            visualName = winrt::get_class_name(vp).c_str();
+        }
+        Wh_Log(L"SystemTray.SystemTrayFrame parent is not a Grid (logical=%s, visual=%s)",
+               logicalName.c_str(), visualName.c_str());
         return false;
     }
 
@@ -9329,7 +9370,7 @@ bool TryInsertNextToSystemTray(InstanceHandle handle,
         return true;
     }
 
-    auto trayElement = element.as<wux::UIElement>();
+    auto trayElement = anchorElement.as<wux::UIElement>();
     auto children = parent.Children();
     uint32_t trayChildIndex = 0;
     if (!children.IndexOf(trayElement, trayChildIndex)) {
@@ -9337,7 +9378,7 @@ bool TryInsertNextToSystemTray(InstanceHandle handle,
         return false;
     }
 
-    int trayColumn = wuxc::Grid::GetColumn(element);
+    int trayColumn = wuxc::Grid::GetColumn(anchorElement);
     if (trayColumn < 0) {
         trayColumn = 0;
     }
@@ -9386,7 +9427,7 @@ bool TryInsertNextToSystemTray(InstanceHandle handle,
     // explicit columns exist. Otherwise use right alignment with tray margin,
     // because adding a first column to the no-column parent centers the module.
     wuxc::Grid::SetColumn(root, targetColumn);
-    wuxc::Grid::SetRow(root, wuxc::Grid::GetRow(element));
+    wuxc::Grid::SetRow(root, wuxc::Grid::GetRow(anchorElement));
     wuxc::Canvas::SetZIndex(root, 10000);
 
     children.InsertAt(trayChildIndex, root.as<wux::UIElement>());
@@ -10026,10 +10067,18 @@ void ScheduleDelayedInitialization(DWORD delayMs) {
             }
 
             Wh_Log(L"Delayed initialization running");
+            static std::atomic<int> g_delayedInitRetries{0};
             if (InitializeExistingTaskbarThreads()) {
+                g_delayedInitRetries = 0;
                 InitializeTapOnce();
             } else {
-                ScheduleDelayedInitialization(2000);
+                int retries = g_delayedInitRetries.fetch_add(1) + 1;
+                if (retries <= 15) {
+                    ScheduleDelayedInitialization(2000);
+                } else {
+                    Wh_Log(L"Delayed initialization stopped after %d retries (no taskbar XAML host in this process)",
+                           retries);
+                }
             }
 
             return 0;
