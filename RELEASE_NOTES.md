@@ -1,11 +1,10 @@
-## Taskbar Widgets Lite (v0.5.37)
+## Taskbar Widgets Lite (v0.5.38)
 
-Rebuilt as a **pure native C++** lightweight version of Taskbar Widgets focused on **Prayer Times** and an optional **Media Player**:
+Bugfix release for Windows 11 taskbar attachment and logging stability:
 
-- **~337x smaller installer**: `TaskbarWidgetsSetup-x64.exe` dropped from ~175 MB to **~531 KB** (no .NET 8 runtimes, no Rust/Tauri, no WebView2 bootstrapper).
-- **Native Prayer Times provider**: Built directly into `TaskbarWidgets.exe` using WinHTTP + offline daily caching (replaces the persistent PowerShell process) with a click flyout showing all daily prayer times and the Hijri date.
-- **Native tray menu & settings**: Configure City, Country, Calculation Method, Hanafi/Standard Asr, and 12/24-hour clock directly from the system tray icon or edit `Data\config.json`.
-- **Optional Media Player**: Keeps the ~154 KB native `TaskbarWidgets.MediaHelper.exe` (disabled by default, 0 MB RAM when off; toggleable from the tray menu).
-- **Keeps portrait & secondary monitor layout fixes** from v0.5.36.
+- **Only inject into shell `explorer.exe`**: Added `GetShellExplorerPids()` so the loader targets only `explorer.exe` processes owning `Shell_TrayWnd` or `Shell_SecondaryTrayWnd`, skipping secondary File Explorer windows.
+- **Resilient taskbar `Grid` lookup**: `TryInsertNextToSystemTray` now walks up the visual tree via `VisualTreeHelper::GetParent` (up to 6 levels) when `element.Parent()` isn't directly a `Grid`, and logs logical/visual parent class names if none is found.
+- **Stop infinite delayed-init retries**: Capped `ScheduleDelayedInitialization` at 15 retries so non-shell processes stop looping.
+- **Prevent unbounded log growth**: Added a 2 MB size cap in `Wh_Log` (rotates `hook.log` to `hook.log.old`).
 
-`TaskbarWidgetsSetup-x64.exe` supports both fresh installations and in-place upgrades from full Taskbar Widgets while preserving `Data\config.json`.
+`TaskbarWidgetsSetup-x64.exe` supports both fresh installations and in-place upgrades while preserving `Data\config.json`.
